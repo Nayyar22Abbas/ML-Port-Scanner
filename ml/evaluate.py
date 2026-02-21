@@ -9,13 +9,17 @@ from typing import Optional, Tuple
 
 import numpy as np
 import pandas as pd
+import joblib
+from pathlib import Path
+from ml.preprocess import preprocess_dataset
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
     recall_score,
     f1_score,
     confusion_matrix,
-    classification_report
+    classification_report,
+    log_loss
 )
 from sklearn.preprocessing import LabelEncoder
 from xgboost import XGBClassifier
@@ -58,18 +62,22 @@ class ServiceClassifierEvaluator:
         """
         # Predictions
         y_pred = self.model.predict(X)
+        y_pred_proba = self.model.predict_proba(X)
         
         # Compute metrics
         accuracy = accuracy_score(y_true, y_pred)
         precision = precision_score(y_true, y_pred, average='weighted', zero_division=0)
         recall = recall_score(y_true, y_pred, average='weighted', zero_division=0)
         f1 = f1_score(y_true, y_pred, average='weighted', zero_division=0)
+        # Calculate mlogloss (same as XGBoost's eval_metric)
+        loss = log_loss(y_true, y_pred_proba)
         
         metrics = {
             'accuracy': float(accuracy),
             'precision': float(precision),
             'recall': float(recall),
-            'f1_score': float(f1)
+            'f1_score': float(f1),
+            'mlogloss': float(loss)
         }
         
         return metrics
@@ -151,7 +159,11 @@ class ServiceClassifierEvaluator:
         X_train: np.ndarray,
         y_train: np.ndarray,
         X_test: np.ndarray,
-        y_test: np.ndarray
+        y_test: np.ndarray,
+        metrics_only: bool = False,
+        show_confusion_matrix: bool = True,
+        show_classification_report: bool = True,
+        show_feature_importance: bool = True
     ) -> None:
         """
         Print comprehensive evaluation summary.
@@ -161,6 +173,10 @@ class ServiceClassifierEvaluator:
             y_train (np.ndarray): Training labels
             X_test (np.ndarray): Test features
             y_test (np.ndarray): Test labels
+            metrics_only (bool): If True, only show metrics (ignores other flags)
+            show_confusion_matrix (bool): Show confusion matrix
+            show_classification_report (bool): Show classification report
+            show_feature_importance (bool): Show feature importance
         """
         print("\n" + "="*70)
         print("MODEL EVALUATION SUMMARY")
@@ -173,6 +189,7 @@ class ServiceClassifierEvaluator:
         print(f"  Precision: {train_metrics['precision']:.4f}")
         print(f"  Recall:    {train_metrics['recall']:.4f}")
         print(f"  F1-Score:  {train_metrics['f1_score']:.4f}")
+        print(f"  MLogloss:  {train_metrics['mlogloss']:.4f}")
         
         # Test metrics
         test_metrics = self.evaluate(X_test, y_test)
@@ -181,21 +198,30 @@ class ServiceClassifierEvaluator:
         print(f"  Precision: {test_metrics['precision']:.4f}")
         print(f"  Recall:    {test_metrics['recall']:.4f}")
         print(f"  F1-Score:  {test_metrics['f1_score']:.4f}")
+        print(f"  MLogloss:  {test_metrics['mlogloss']:.4f}")
+        
+        # Only show metrics if metrics_only flag is True
+        if metrics_only:
+            print("\n" + "="*70)
+            return
         
         # Confusion matrix
-        print("\n[CONFUSION MATRIX (Test Set)]")
-        cm_df = self.get_confusion_matrix(X_test, y_test)
-        print(cm_df.to_string())
+        if show_confusion_matrix:
+            print("\n[CONFUSION MATRIX (Test Set)]")
+            cm_df = self.get_confusion_matrix(X_test, y_test)
+            print(cm_df.to_string())
         
         # Classification report
-        print("\n[CLASSIFICATION REPORT (Test Set)]")
-        report = self.get_classification_report(X_test, y_test)
-        print(report)
+        if show_classification_report:
+            print("\n[CLASSIFICATION REPORT (Test Set)]")
+            report = self.get_classification_report(X_test, y_test)
+            print(report)
         
         # Feature importance
-        print("[TOP 20 IMPORTANT FEATURES]")
-        importance_df = self.get_feature_importance(top_n=20)
-        print(importance_df.to_string(index=False))
+        if show_feature_importance:
+            print("[TOP 20 IMPORTANT FEATURES]")
+            importance_df = self.get_feature_importance(top_n=20)
+            print(importance_df.to_string(index=False))
         
         print("\n" + "="*70)
 
@@ -230,7 +256,7 @@ def evaluate_model(
     encoder = joblib.load(encoder_path)
     
     evaluator = ServiceClassifierEvaluator(model, encoder)
-    evaluator.print_evaluation_summary(X_train, y_train, X_test, y_test)
+    evaluator.print_evaluation_summary(X_train, y_train, X_test, y_test, metrics_only=True)
     
     return {
         'model': model,
